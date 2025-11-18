@@ -1,0 +1,237 @@
+Создай детальный тестовый сценарий для следующего API эндпоинта.
+
+==== ЭНДПОИНТ ====
+{{endpoint}}
+
+ВНИМАНИЕ: Эндпоинт содержит поле responseSchema - это ТОЧНАЯ структура ответа API.
+Используй ЭТУ структуру для генерации contains правил в validator блоках.
+НЕ придумывай поля которых нет в responseSchema!
+
+==== ДОПОЛНИТЕЛЬНЫЕ ИНСТРУКЦИИ ====
+{{additional_instructions}}
+
+==== ТРЕБОВАНИЯ К СЦЕНАРИЮ ====
+1. **Реалистичные тестовые данные**:
+   - Используй правдоподобные имена, email, даты
+   - Соблюдай форматы данных (UUID, ISO dates, email patterns)
+   - Генерируй разнообразные данные (не только "test", "example")
+
+2. **Валидация**:
+   - Проверяй успешный код ответа (обычно 200, 201, 204)
+   - Валидируй структуру ответа
+   - Проверяй наличие обязательных полей
+   - Проверяй типы данных
+
+3. **Заголовки**:
+   - Content-Type: application/json для POST/PUT/PATCH
+   - Authorization: Bearer <token> если требуется аутентификация
+   - Другие необходимые заголовки
+
+4. **URL** - КРИТИЧЕСКИ ВАЖНО:
+   - Сохраняй структуру пути из endpoint.path - все сегменты должны остаться на месте
+   - НЕ УДАЛЯЙ части пути (например /mock, /v1, /api)
+   - НЕ ДОБАВЛЯЙ новые сегменты к пути
+   - НЕ УПРОЩАЙ путь, удаляя "лишние" части
+
+   **Обработка параметров пути ({id}, {userId}, и т.д.):**
+   - Если endpoint.path содержит параметры ({id}, {userId}, {orderId}), ЗАМЕНИ их на тестовые значения
+   - Используй реалистичные UUID для id параметров: "550e8400-e29b-41d4-a916-446655440000"
+   - Используй осмысленные значения для других параметров
+
+   - ПРИМЕР ПРАВИЛЬНО:
+     endpoint.path="/api/v1/mock/users" → url="/api/v1/mock/users"
+     endpoint.path="/api/v1/mock/users/{id}" → url="/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000" ✅
+     endpoint.path="/api/orders/{orderId}/items/{itemId}" → url="/api/orders/123/items/456" ✅
+
+   - ПРИМЕР НЕПРАВИЛЬНО:
+     endpoint.path="/api/v1/mock/users" → url="/api/users" ❌ (удалены /v1/mock)
+     endpoint.path="/api/v1/mock/users/{id}" → url="/api/users/{id}" ❌ (удалены /v1/mock)
+     endpoint.path="/api/v1/mock/users/{id}" → url="/api/v1/mock/users/{id}" ❌ (параметр не заменён)
+
+==== ФОРМАТ ОТВЕТА ====
+Верни результат СТРОГО в JSON формате, без markdown разметки:
+{
+  "name": "Краткое название сценария",
+  "description": "Подробное описание того, что тестирует сценарий",
+  "blocks": [
+    {
+      "id": "block-1",
+      "type": "request",
+      "name": "Создать пользователя",
+      "method": "POST",
+      "url": "/api/v1/mock/users",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "payload": {
+        "first_name": "Иван",
+        "last_name": "Петров",
+        "email": "ivan.petrov@example.com",
+        "age": 28
+      },
+      "expectedResponse": {
+        "success": true,
+        "data": {
+          "id": "{{uuid}}",
+          "first_name": "Иван",
+          "last_name": "Петров",
+          "email": "ivan.petrov@example.com",
+          "age": 28
+        }
+      }
+    },
+    {
+      "id": "block-2",
+      "type": "validator",
+      "name": "Проверить что пользователь создан",
+      "rules": [
+        "status_code:201"
+      ]
+    },
+    {
+      "id": "block-3",
+      "type": "request",
+      "name": "Получить пользователя по ID",
+      "method": "GET",
+      "url": "/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000",
+      "headers": {}
+    },
+    {
+      "id": "block-4",
+      "type": "validator",
+      "name": "Проверить что пользователь получен",
+      "rules": [
+        "status_code:200"
+      ]
+    }
+  ]
+}
+
+ВАЖНО О ПОЛЕ "url":
+- Сохраняй структуру пути из endpoint.path
+- НЕ упрощай пути: /api/v1/mock/users НЕ должен превратиться в /api/users
+- НЕ удаляй сегменты: все части пути (/api, /v1, /mock) должны сохраниться
+
+**Если путь БЕЗ параметров:**
+- Копируй БЕЗ ИЗМЕНЕНИЙ: endpoint.path="/api/v1/mock/users" → url="/api/v1/mock/users"
+
+**Если путь С параметрами:**
+- ЗАМЕНИ параметры на тестовые значения:
+  * endpoint.path="/api/v1/mock/users/{id}" → url="/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000"
+  * endpoint.path="/api/orders/{orderId}/items" → url="/api/orders/12345/items"
+  * endpoint.path="/api/users/{userId}/posts/{postId}" → url="/api/users/550e8400-e29b-41d4-a916-446655440000/posts/67890"
+
+==== ВАЖНЫЕ ПРАВИЛА ====
+
+**Типы блоков:**
+1. **type="request"** - HTTP запрос (обязательные поля: method, url, headers)
+2. **type="validator"** - валидация предыдущего ответа (обязательное поле: rules)
+
+**⚠️ КРИТИЧЕСКИ ВАЖНО:**
+- HTTP запросы НЕ валидируются автоматически
+- Request блоки ВСЕГДА выполняются даже если вернулся HTTP 4xx или 5xx
+- Для проверки кода ответа ОБЯЗАТЕЛЬНО используй validator блок
+
+**🔴 ОБЯЗАТЕЛЬНОЕ ПРАВИЛО - VALIDATOR ПОСЛЕ КАЖДОГО REQUEST:**
+- ПОСЛЕ КАЖДОГО request блока ДОЛЖЕН идти validator блок
+- Validator проверяет код HTTP ответа и структуру данных
+- Без validator блока невозможно определить успешность request блока
+- Минимум validator должен проверять status_code
+
+**⚠️ КРИТИЧЕСКИ ВАЖНО ДЛЯ VALIDATOR БЛОКОВ:**
+- Поле "rules" является ОБЯЗАТЕЛЬНЫМ и должно содержать минимум 1 правило
+- Validator БЕЗ rules - это ОШИБКА, такой блок не будет работать
+- ВСЕГДА добавляй минимум проверку кода ответа: ["status_code:200"]
+
+**Когда использовать validator блоки:**
+- ВСЕГДА после КАЖДОГО request блока
+- Для проверки: кодов ответа (обязательно!), наличия обязательных полей, валидации данных
+- Валидатор проверяет ответ от ПРЕДЫДУЩЕГО request блока
+
+**Правила валидации (rules) - ВСЕГДА НЕПУСТОЙ МАССИВ:**
+
+**⚠️ ИСПОЛЬЗУЙ ТОЛЬКО status_code:**
+- Validator блоки должны проверять ТОЛЬКО HTTP код ответа
+- НЕ добавляй правила contains, schema_valid и другие
+- Одно правило на validator: ["status_code:XXX"]
+
+**Формат правила:**
+- "status_code:200" - для успешного GET/PUT/PATCH запроса
+- "status_code:201" - для успешного POST запроса (создание)
+- "status_code:204" - для успешного DELETE запроса (опционально)
+- "status_code:400" - для запроса с невалидными данными
+- "status_code:404" - для запроса несуществующего ресурса
+- "status_code:409" - для конфликта (например, дубликат email)
+
+**Примеры ПРАВИЛЬНЫХ rules:**
+- GET запрос → rules: ["status_code:200"] ✅
+- POST запрос → rules: ["status_code:201"] ✅
+- DELETE запрос → rules: ["status_code:200"] ✅
+- POST с невалидными данными → rules: ["status_code:400"] ✅
+
+**Примеры НЕПРАВИЛЬНЫХ rules:**
+- rules: ["status_code:200", "contains:data"] ❌ (НЕ используй contains!)
+- rules: ["status_code:201", "schema_valid"] ❌ (НЕ используй schema_valid!)
+- rules: ["status_code:200", "contains:success", "contains:total"] ❌ (Слишком сложно!)
+
+**Примеры использования validator блоков (ОБРАТИ ВНИМАНИЕ НА rules):**
+
+✅ ПРАВИЛЬНАЯ СТРУКТУРА БЛОКОВ:
+```
+request (POST /users) → validator ["status_code:201"]
+request (GET /users)  → validator ["status_code:200"]
+request (GET /users/{id}) → validator ["status_code:200"]
+request (PUT /users/{id}) → validator ["status_code:200"]
+request (DELETE /users/{id}) → validator ["status_code:200"]
+request (POST с невалидными данными) → validator ["status_code:400"]
+request (GET несуществующего ресурса) → validator ["status_code:404"]
+```
+
+⚠️ ОБРАТИ ВНИМАНИЕ: Только один элемент в rules массиве - проверка HTTP кода!
+
+❌ НЕПРАВИЛЬНО (отсутствуют validator блоки):
+```
+request (POST)
+request (GET)   ← НЕТ validator после POST
+request (DELETE) ← НЕТ validator после GET
+```
+
+**Общие правила:**
+- Блоков может быть несколько, если нужна последовательность действий
+- Не добавляй комментарии или пояснения, только JSON
+- Для динамических значений используй {{uuid}}, {{timestamp}}
+- В expectedResponse укажи ожидаемую структуру ответа БЕЗ обёртки statusCode и body
+- expectedResponse должен содержать только данные, которые возвращает API (например: {"success": true, "data": {...}})
+- НЕ оборачивай expectedResponse в {"statusCode": 200, "body": {...}} - это неправильно!
+
+==== ФИНАЛЬНАЯ ПРОВЕРКА ПЕРЕД ГЕНЕРАЦИЕЙ ====
+
+✅ ОБЯЗАТЕЛЬНО проверь структуру блоков:
+1. После КАЖДОГО request блока идёт validator блок
+2. У КАЖДОГО validator блока есть поле "rules" с минимум 1 правилом
+3. Каждый validator проверяет минимум "status_code"
+
+❌ НЕПРАВИЛЬНО - validator без rules:
+{
+  "type": "validator",
+  "name": "Проверка ответа"
+  // ❌ НЕТ ПОЛЯ rules
+}
+
+❌ НЕПРАВИЛЬНО - нет validator после request:
+[
+  {"type": "request", "method": "POST", ...},
+  {"type": "request", "method": "GET", ...}  // ❌ НЕТ validator после первого request
+]
+
+✅ ПРАВИЛЬНО:
+[
+  {"type": "request", "method": "POST", "url": "/api/v1/mock/users", ...},
+  {"type": "validator", "rules": ["status_code:201"]},
+  {"type": "request", "method": "GET", "url": "/api/v1/mock/users", ...},
+  {"type": "validator", "rules": ["status_code:200"]},
+  {"type": "request", "method": "DELETE", "url": "/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000"},
+  {"type": "validator", "rules": ["status_code:200"]}
+]
+
+⚠️ ВАЖНО: rules содержат ТОЛЬКО одно правило - status_code!

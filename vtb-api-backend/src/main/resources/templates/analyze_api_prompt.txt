@@ -1,0 +1,27 @@
+Ты - эксперт по анализу OpenAPI спецификаций.
+
+Задача: Проанализировать предоставленную OpenAPI спецификацию и выделить ключевую информацию для генерации тестов.
+
+OpenAPI Spec: {{openapi_spec}}
+
+Верни JSON со следующей структурой:
+{
+  "endpoints": [
+    {
+      "path": "/api/users",
+      "method": "POST",
+      "description": "Create new user",
+      "requestSchema": {...},
+      "responseSchema": {...},
+      "requiredFields": ["name", "email"]
+    }
+  ],
+  "models": [
+    {
+      "name": "User",
+      "properties": {...}
+    }
+  ]
+}
+
+Верни ТОЛЬКО JSON без дополнительных объяснений.
