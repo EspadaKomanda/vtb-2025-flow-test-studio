@@ -158,6 +158,44 @@ public class ScenarioService {
     }
 
     /**
+     * Создать версию сценария с изменёнными блоками
+     * Используется для версионирования при изменениях
+     */
+    @Transactional
+    public ScenarioDto createVersion(UUID originalId, ScenarioCreateDto dto) {
+        ScenarioEntity original = scenarioRepository.findById(originalId)
+                .orElseThrow(() -> new ScenarioException(
+                        "Оригинальный сценарий не найден",
+                        ScenarioException.Status.NOT_FOUND
+                ));
+
+        // Создаём новое имя с версией
+        String versionName = dto.getName() != null ? dto.getName() : original.getName();
+        String baseName = versionName;
+        int version = 2;
+
+        // Ищем свободное имя версии
+        while (scenarioRepository.existsByProjectIdAndName(original.getProjectId(), versionName)) {
+            versionName = baseName + " v" + version;
+            version++;
+        }
+
+        // Валидация flow config
+        validateFlowConfig(dto.getFlowConfig());
+
+        // Создаём новую версию
+        ScenarioEntity newVersion = ScenarioEntity.builder()
+                .projectId(dto.getProjectId() != null ? dto.getProjectId() : original.getProjectId())
+                .name(versionName)
+                .description(dto.getDescription() != null ? dto.getDescription() : original.getDescription())
+                .flowConfig(scenarioMapper.convertToObject(dto.getFlowConfig()))
+                .build();
+
+        ScenarioEntity saved = scenarioRepository.save(newVersion);
+        return scenarioMapper.toDto(saved);
+    }
+
+    /**
      * Экспорт сценария в JSON
      */
     public String exportScenario(UUID id) {

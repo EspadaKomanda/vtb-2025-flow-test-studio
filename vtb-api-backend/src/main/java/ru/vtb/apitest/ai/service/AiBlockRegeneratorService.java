@@ -28,13 +28,14 @@ public class AiBlockRegeneratorService {
 
     /**
      * Регенерировать блок и все последующие блоки с учетом комментария
+     * ВСЕГДА создаёт новую версию сценария
      *
      * @param blockId ID блока для регенерации
      * @param comment комментарий пользователя о том, что нужно изменить
-     * @return обновленный блок
+     * @return Map с обновленным блоком и ID нового сценария
      */
     @Transactional
-    public BlockDto regenerateBlockAndFollowing(String blockId, String comment) {
+    public Map<String, Object> regenerateBlockAndFollowing(String blockId, String comment) {
         log.info("Regenerating block {} with comment: {}", blockId, comment);
 
         // 1. Найти сценарий содержащий этот блок
@@ -43,13 +44,19 @@ public class AiBlockRegeneratorService {
             throw new RuntimeException("Сценарий с блоком " + blockId + " не найден");
         }
 
-        FlowConfigDto flowConfig = scenario.getFlowConfig();
-        List<BlockDto> blocks = flowConfig.getBlocks();
+        FlowConfigDto originalFlowConfig = scenario.getFlowConfig();
+        List<BlockDto> originalBlocks = originalFlowConfig.getBlocks();
+
+        // ВАЖНО: Создаём глубокую копию блоков, чтобы не модифицировать оригинал
+        List<BlockDto> blocksCopy = new ArrayList<>();
+        for (BlockDto block : originalBlocks) {
+            blocksCopy.add(copyBlock(block));
+        }
 
         // 2. Найти индекс текущего блока
         int targetIndex = -1;
-        for (int i = 0; i < blocks.size(); i++) {
-            if (blocks.get(i).getId().equals(blockId)) {
+        for (int i = 0; i < blocksCopy.size(); i++) {
+            if (blocksCopy.get(i).getId().equals(blockId)) {
                 targetIndex = i;
                 break;
             }
@@ -59,44 +66,86 @@ public class AiBlockRegeneratorService {
             throw new RuntimeException("Блок " + blockId + " не найден в сценарии");
         }
 
-        BlockDto targetBlock = blocks.get(targetIndex);
+        BlockDto targetBlock = blocksCopy.get(targetIndex);
         log.info("Found block at index {}: {}", targetIndex, targetBlock.getName());
 
         // 3. Регенерировать текущий блок
-        BlockDto regeneratedBlock = regenerateBlock(targetBlock, comment, blocks, targetIndex);
-        blocks.set(targetIndex, regeneratedBlock);
+        BlockDto regeneratedBlock = regenerateBlock(targetBlock, comment, blocksCopy, targetIndex);
+        blocksCopy.set(targetIndex, regeneratedBlock);
 
         // 4. Регенерировать все последующие блоки
-        for (int i = targetIndex + 1; i < blocks.size(); i++) {
-            BlockDto followingBlock = blocks.get(i);
+        for (int i = targetIndex + 1; i < blocksCopy.size(); i++) {
+            BlockDto followingBlock = blocksCopy.get(i);
             log.info("Regenerating following block {}: {}", i, followingBlock.getName());
 
             BlockDto updatedFollowingBlock = regenerateFollowingBlock(
                 followingBlock,
                 regeneratedBlock,
-                blocks,
+                blocksCopy,
                 i,
                 comment
             );
-            blocks.set(i, updatedFollowingBlock);
+            blocksCopy.set(i, updatedFollowingBlock);
         }
 
-        // 5. Сохранить обновленный сценарий
-        flowConfig.setBlocks(blocks);
-        scenario.setFlowConfig(flowConfig);
-
-        // Конвертировать ScenarioDto в ScenarioCreateDto для обновления
-        ru.vtb.apitest.scenario.dto.ScenarioCreateDto updateDto = ru.vtb.apitest.scenario.dto.ScenarioCreateDto.builder()
-                .projectId(scenario.getProjectId())
-                .name(scenario.getName())
-                .description(scenario.getDescription())
-                .flowConfig(flowConfig)
+        // 5. Создать новую версию сценария (версионирование)
+        // Создаём новый FlowConfig с копией блоков
+        FlowConfigDto newFlowConfig = FlowConfigDto.builder()
+                .blocks(blocksCopy)
                 .build();
 
-        scenarioService.updateScenario(scenario.getId(), updateDto);
+        ru.vtb.apitest.scenario.dto.ScenarioCreateDto versionDto = ru.vtb.apitest.scenario.dto.ScenarioCreateDto.builder()
+                .projectId(scenario.getProjectId())
+                .name(scenario.getName())
+                .description(scenario.getDescription() + " (AI-регенерация)")
+                .flowConfig(newFlowConfig)
+                .build();
 
-        log.info("Successfully regenerated block {} and {} following blocks", blockId, blocks.size() - targetIndex - 1);
-        return regeneratedBlock;
+        // Создаём новую версию вместо обновления
+        ScenarioDto newVersion = scenarioService.createVersion(scenario.getId(), versionDto);
+
+        log.info("Successfully created new scenario version {} with regenerated block {} and {} following blocks",
+                newVersion.getId(), blockId, blocksCopy.size() - targetIndex - 1);
+
+        return Map.of(
+                "block", regeneratedBlock,
+                "newScenarioId", newVersion.getId(),
+                "newScenarioName", newVersion.getName()
+        );
+    }
+
+    /**
+     * Создать глубокую копию блока
+     */
+    private BlockDto copyBlock(BlockDto original) {
+        return BlockDto.builder()
+                .id(original.getId())
+                .type(original.getType())
+                .name(original.getName())
+                .orderIndex(original.getOrderIndex())
+                .isLocked(original.getIsLocked())
+                .method(original.getMethod())
+                .url(original.getUrl())
+                .payload(original.getPayload() != null ? deepCopyObject(original.getPayload()) : null)
+                .headers(original.getHeaders() != null ? new HashMap<>(original.getHeaders()) : null)
+                .expectedResponse(original.getExpectedResponse() != null ? deepCopyObject(original.getExpectedResponse()) : null)
+                .rules(original.getRules() != null ? new ArrayList<>(original.getRules()) : null)
+                .script(original.getScript())
+                .scriptType(original.getScriptType())
+                .build();
+    }
+
+    /**
+     * Глубокое копирование объекта через JSON сериализацию
+     */
+    private Object deepCopyObject(Object original) {
+        try {
+            String json = objectMapper.writeValueAsString(original);
+            return objectMapper.readValue(json, Object.class);
+        } catch (Exception e) {
+            log.warn("Failed to deep copy object, returning original", e);
+            return original;
+        }
     }
 
     /**

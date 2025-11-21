@@ -90,6 +90,19 @@ public class ScenarioController {
         ));
     }
 
+    @PostMapping("/{id}/create-version")
+    @Operation(summary = "Создать версию сценария с изменёнными блоками")
+    public ResponseEntity<Map<String, Object>> createVersion(
+            @PathVariable UUID id,
+            @Valid @RequestBody ScenarioCreateDto dto) {
+        ScenarioDto version = scenarioService.createVersion(id, dto);
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "success", true,
+                "data", version,
+                "message", "Создана новая версия сценария: " + version.getName()
+        ));
+    }
+
     @GetMapping(value = "/{id}/export", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Экспорт сценария в JSON")
     public ResponseEntity<String> exportScenario(@PathVariable UUID id) {

@@ -101,20 +101,17 @@ public class AiController {
     }
 
     @PostMapping("/regenerate-block/{blockId}")
-    @Operation(summary = "Регенерировать блок и все последующие блоки с учетом комментария")
+    @Operation(summary = "Регенерировать блок и все последующие блоки с учетом комментария. Создаёт новую версию сценария.")
     public ResponseEntity<Map<String, Object>> regenerateBlockWithComment(
             @PathVariable String blockId,
             @Valid @RequestBody RegenerateBlockRequestDto request) {
 
-        BlockDto updatedBlock = aiBlockRegeneratorService.regenerateBlockAndFollowing(blockId, request.getComment());
+        Map<String, Object> result = aiBlockRegeneratorService.regenerateBlockAndFollowing(blockId, request.getComment());
 
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "data", Map.of(
-                        "payload", updatedBlock.getPayload(),
-                        "blockId", blockId
-                ),
-                "message", "Блок и последующие блоки успешно перегенерированы"
+                "data", result,
+                "message", "Создана новая версия сценария: " + result.get("newScenarioName")
         ));
     }
 }
