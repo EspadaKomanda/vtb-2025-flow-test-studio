@@ -3,18 +3,314 @@
 ==== ЭНДПОИНТ ====
 {{endpoint}}
 
-ВНИМАНИЕ: Эндпоинт содержит поле responseSchema - это ТОЧНАЯ структура ответа API.
-Используй ЭТУ структуру для генерации contains правил в validator блоках.
-НЕ придумывай поля которых нет в responseSchema!
+🔴 КРИТИЧЕСКОЕ ПРЕДУПРЕЖДЕНИЕ - ЧИТАЙ ВНИМАТЕЛЬНО:
+
+1. **endpoint.path - ЭТО ЕДИНСТВЕННЫЙ ИСТОЧНИК URL**
+   - Используй ТОЛЬКО пути из endpoint.path
+   - НЕ ПРИДУМЫВАЙ новые пути типа /api/v1/auth/register или /api/v1/auth/login
+   - Если в endpoint нет такого пути - НЕ ИСПОЛЬЗУЙ ЕГО
+   - Если endpoint.path="/api/v1/mock/users" - используй РОВНО "/api/v1/mock/users"
+
+2. **Доступные эндпоинты:**
+   - Ты можешь использовать ТОЛЬКО те пути, которые ЯВНО указаны в endpoint.path
+   - Если нужен эндпоинт /auth/login - он ДОЛЖЕН быть в endpoint.path
+   - НЕ предполагай существование эндпоинтов на основе логики
+
+3. **requestSchema - ЕДИНСТВЕННЫЙ ИСТОЧНИК СТРУКТУРЫ PAYLOAD:**
+   - endpoint.requestSchema содержит ТОЧНУЮ структуру request body
+   - ✅ ВАЖНО: requestSchema уже ПОЛНОСТЬЮ РАЗВЁРНУТА - все $ref ссылки резолвлены
+   - ✅ Ты получаешь ПОЛНЫЕ схемы с явными properties, required, types
+   - ✅ НЕ нужно искать ссылки - вся информация уже в requestSchema
+   - Используй ТОЛЬКО поля из requestSchema.properties
+   - НЕ ПРИДУМЫВАЙ поля типа "name", "role", "username" если их НЕТ в requestSchema.properties
+   - Если requestSchema требует "first_name" и "last_name" - НЕ используй "name"
+   - Если поле в required массиве - ОБЯЗАТЕЛЬНО включи его в payload
+   - Соблюдай ТОЧНЫЕ имена полей из requestSchema.properties (включая регистр и snake_case/camelCase)
+
+   **Пример ПОЛНОСТЬЮ РАЗВЁРНУТОЙ requestSchema (без $ref):**
+   ```json
+   requestSchema: {
+     "type": "object",
+     "properties": {
+       "first_name": {
+         "type": "string",
+         "description": "Имя пользователя",
+         "example": "Иван"
+       },
+       "last_name": {
+         "type": "string",
+         "description": "Фамилия пользователя",
+         "example": "Петров"
+       },
+       "email": {
+         "type": "string",
+         "format": "email",
+         "description": "Email пользователя"
+       },
+       "age": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 150
+       },
+       "city": {
+         "type": "string",
+         "description": "Город (опционально)"
+       }
+     },
+     "required": ["first_name", "last_name", "email", "age"]
+   }
+   ```
+
+   ✅ ПРАВИЛЬНЫЙ payload (используем ВСЕ обязательные поля из properties):
+   ```json
+   {
+     "first_name": "Иван",
+     "last_name": "Петров",
+     "email": "ivan@test.com",
+     "age": 28,
+     "city": "Москва"
+   }
+   ```
+
+   ❌ НЕПРАВИЛЬНЫЙ payload (НЕ ДЕЛАЙ ТАК!):
+   ```json
+   {
+     "name": "Иван Петров",    // ❌ Поля "name" НЕТ в requestSchema.properties
+     "role": "admin",          // ❌ Поля "role" НЕТ в requestSchema.properties
+     "email": "ivan@test.com"
+     // ❌ Отсутствует обязательное поле "first_name"
+     // ❌ Отсутствует обязательное поле "last_name"
+     // ❌ Отсутствует обязательное поле "age"
+   }
+   ```
+
+   ⚠️ КАК ЧИТАТЬ requestSchema:
+   1. Смотри в "properties" - там ВСЕ доступные поля
+   2. Смотри в "required" - там ОБЯЗАТЕЛЬНЫЕ поля
+   3. Используй ТОЧНЫЕ имена из "properties" (first_name, НЕ firstName или name)
+   4. Учитывай "type" каждого поля (string, integer, boolean, array, object)
+
+4. **responseSchema:**
+   - Это ТОЧНАЯ структура ответа API
+   - Используй ТОЛЬКО поля из responseSchema
+   - НЕ придумывай поля которых нет в responseSchema
+
+⚠️ ПРОВЕРЬ СЕБЯ ПЕРЕД ГЕНЕРАЦИЕЙ:
+- Все URL в сценарии берутся из endpoint.path? ✅/❌
+- Я не придумал новые пути типа /auth/login? ✅/❌
+- Все пути сохраняют оригинальную структуру? ✅/❌
+- Все поля в payload берутся ТОЛЬКО из requestSchema? ✅/❌
+- Я не придумал поля типа "name", "role" которых нет в requestSchema? ✅/❌
+- Все обязательные поля из requestSchema включены в payload? ✅/❌
 
 ==== ДОПОЛНИТЕЛЬНЫЕ ИНСТРУКЦИИ ====
 {{additional_instructions}}
 
 ==== ТРЕБОВАНИЯ К СЦЕНАРИЮ ====
+
+**⚠️ КРИТИЧЕСКИ ВАЖНО - ЛОГИЧНЫЙ БИЗНЕС-ПРОЦЕСС:**
+Сценарий должен описывать СВЯЗНЫЙ бизнес-процесс, а не просто набор отдельных запросов.
+Запросы должны быть логически связаны и использовать данные друг друга.
+
+**Примеры ПРАВИЛЬНЫХ бизнес-процессов (используя ТОЛЬКО доступные endpoints):**
+- ✅ Создание пользователя → Получение по ID → Обновление данных → Проверка изменений
+- ✅ Создание пользователя → Получение списка → Проверка наличия в списке
+- ✅ Создание пользователя → Обновление → Удаление → Проверка отсутствия
+
+**Примеры НЕПРАВИЛЬНЫХ сценариев:**
+- ❌ "Регистрация → Вход" - если нет endpoints для регистрации и входа
+- ❌ "Создание заказа → Добавление товаров" - если есть только endpoints для users
+- ❌ POST user → GET user → PUT user → DELETE user (просто CRUD без логики)
+- ❌ Использование выдуманных путей типа /api/auth/login когда их нет в endpoint.path
+
+⚠️ ВАЖНО: Строй бизнес-процессы ТОЛЬКО из тех endpoints, которые реально доступны!
+
+**Как строить бизнес-процесс:**
+1. Определи главную цель сценария (что тестируем?)
+2. Проверь какие endpoints доступны в {{endpoint}}
+3. Используй ТОЛЬКО доступные пути из endpoint.path
+4. Разбей на логичные шаги используя доступные endpoints
+5. Используй данные из предыдущих шагов (email, id через переменные)
+6. Добавь проверки после каждого шага (validator блоки)
+
 1. **Реалистичные тестовые данные**:
    - Используй правдоподобные имена, email, даты
    - Соблюдай форматы данных (UUID, ISO dates, email patterns)
    - Генерируй разнообразные данные (не только "test", "example")
+
+1.5. **Использование переменных из предыдущих запросов**:
+   - Если нужно использовать данные из предыдущего ответа (например, ID созданного объекта), используй переменные
+   - Формат переменной: {variable_name} или {data.field_name}
+   - Доступные переменные автоматически извлекаются из ответа:
+     * {id} - ID из ответа (из data.id или верхнего уровня)
+     * {data.id} - ID из поля data
+     * {data.user_id} - user_id из data
+     * {data.email} - email из data
+     * {token} - токен из ответа
+
+   **Примеры использования переменных:**
+   - POST /users → создаёт пользователя → ответ содержит {"data": {"id": "123"}}
+   - GET /users/{id} → используй {id} или {data.id} в URL
+   - POST /orders {"user_id": "{id}"} → используй {id} в payload
+
+   **Когда использовать переменные:**
+   - После создания ресурса (POST) для последующего GET/PUT/DELETE
+   - Для связанных запросов (создать пользователя → создать заказ для этого пользователя)
+   - Для цепочек CRUD операций
+
+   **Пример 1: Бизнес-процесс "Создание и проверка пользователя":**
+   ```json
+   {
+     "name": "Создание и проверка пользователя",
+     "description": "Создание нового пользователя, получение его данных и проверка в списке всех пользователей",
+     "blocks": [
+       {
+         "id": "block-1",
+         "type": "request",
+         "name": "Создать пользователя",
+         "method": "POST",
+         "url": "/api/v1/mock/users",
+         "payload": {
+           "first_name": "Иван",
+           "last_name": "Петров",
+           "email": "ivan.petrov@example.com",
+           "age": 30,
+           "city": "Москва"
+         }
+       },
+       {
+         "id": "block-2",
+         "type": "validator",
+         "name": "Проверить успешное создание",
+         "rules": ["status_code:201"]
+       },
+       {
+         "id": "block-3",
+         "type": "request",
+         "name": "Получить созданного пользователя по ID",
+         "method": "GET",
+         "url": "/api/v1/mock/users/{id}"
+       },
+       {
+         "id": "block-4",
+         "type": "validator",
+         "name": "Проверить получение данных",
+         "rules": ["status_code:200"]
+       },
+       {
+         "id": "block-5",
+         "type": "request",
+         "name": "Получить список всех пользователей",
+         "method": "GET",
+         "url": "/api/v1/mock/users"
+       },
+       {
+         "id": "block-6",
+         "type": "validator",
+         "name": "Проверить наличие пользователя в списке",
+         "scriptType": "javascript",
+         "script": "var users = response.data; var userId = context.id; var found = users.find(function(u) { return u.id === userId; }); ({isValid: !!found, errors: found ? [] : ['Пользователь не найден в списке']});"
+       }
+     ]
+   }
+   ```
+
+   ⚠️ ОБРАТИ ВНИМАНИЕ: В примере используются ТОЛЬКО реальные пути:
+   - /api/v1/mock/users - для POST (создание)
+   - /api/v1/mock/users/{id} - для GET (получение по ID)
+   - /api/v1/mock/users - для GET (получение списка)
+   НЕ используются выдуманные пути типа /api/v1/auth/register!
+
+   **Пример 2: Бизнес-процесс "Управление данными пользователя":**
+   ```json
+   {
+     "name": "Создание и управление пользователем",
+     "description": "Создание пользователя, получение его данных, обновление и проверка изменений",
+     "blocks": [
+       {
+         "id": "block-1",
+         "type": "request",
+         "name": "Создать пользователя",
+         "method": "POST",
+         "url": "/api/v1/mock/users",
+         "payload": {"first_name": "Анна", "email": "anna@test.com", "age": 28}
+       },
+       {"id": "block-2", "type": "validator", "rules": ["status_code:201"]},
+       {
+         "id": "block-3",
+         "type": "request",
+         "name": "Получить созданного пользователя по ID",
+         "method": "GET",
+         "url": "/api/v1/mock/users/{id}"
+       },
+       {"id": "block-4", "type": "validator", "rules": ["status_code:200"]},
+       {
+         "id": "block-5",
+         "type": "request",
+         "name": "Обновить данные пользователя",
+         "method": "PUT",
+         "url": "/api/v1/mock/users/{id}",
+         "payload": {"first_name": "Анна", "last_name": "Обновлённая", "age": 29}
+       },
+       {"id": "block-6", "type": "validator", "rules": ["status_code:200"]},
+       {
+         "id": "block-7",
+         "type": "request",
+         "name": "Проверить что изменения сохранились",
+         "method": "GET",
+         "url": "/api/v1/mock/users/{id}"
+       },
+       {"id": "block-8", "type": "validator", "rules": ["status_code:200"]}
+     ]
+   }
+   ```
+
+   **Пример 3: Бизнес-процесс с гибкой валидацией через скрипты:**
+   ```json
+   {
+     "name": "Регистрация с проверкой данных пользователя",
+     "description": "Создание пользователя с валидацией email и проверкой наличия в списке всех пользователей",
+     "blocks": [
+       {
+         "id": "block-1",
+         "type": "request",
+         "name": "Создать пользователя",
+         "method": "POST",
+         "url": "/api/v1/mock/users",
+         "payload": {"first_name": "Мария", "email": "maria@test.com", "age": 25}
+       },
+       {
+         "id": "block-2",
+         "type": "validator",
+         "name": "Проверить что пользователь создан с правильным email",
+         "scriptType": "javascript",
+         "script": "var data = response.data; var isValid = data && data.email === 'maria@test.com' && data.id; ({isValid: isValid, errors: isValid ? [] : ['Email не совпадает или ID отсутствует']});"
+       },
+       {
+         "id": "block-3",
+         "type": "request",
+         "name": "Получить список всех пользователей",
+         "method": "GET",
+         "url": "/api/v1/mock/users"
+       },
+       {
+         "id": "block-4",
+         "type": "validator",
+         "name": "Проверить что созданный пользователь есть в списке",
+         "scriptType": "javascript",
+         "script": "var users = response.data; var createdUserId = context.id; var found = users.find(function(u) { return u.id === createdUserId; }); ({isValid: !!found, errors: found ? [] : ['Созданный пользователь не найден в списке']});"
+       }
+     ]
+   }
+   ```
+
+   Обрати внимание:
+   - В примере 1: используются те же email и password для входа, что были при регистрации
+   - В примере 2: используется {id} из блока 1 в блоках 3, 5 и 7
+   - В примере 3: используются JavaScript скрипты для сложной валидации данных
+   - Каждый request блок имеет последующий validator блок
+   - Сценарии описывают логичный бизнес-процесс, а не просто набор CRUD операций
+   - Validator блоки могут использовать либо простые rules, либо скрипты для гибкой проверки
 
 2. **Валидация**:
    - Проверяй успешный код ответа (обычно 200, 201, 204)
@@ -24,8 +320,43 @@
 
 3. **Заголовки**:
    - Content-Type: application/json для POST/PUT/PATCH
-   - Authorization: Bearer <token> если требуется аутентификация
+   - Authorization headers: Если в дополнительных инструкциях указан authorization header - добавь его ко ВСЕМ request блокам
+   - ВАЖНО: Authorization header должен быть в КАЖДОМ request блоке, если он указан в инструкциях
    - Другие необходимые заголовки
+
+   **Пример с authorization header:**
+   Если в инструкциях указано:
+   - Header name: "Authorization"
+   - Header value: "Bearer token123"
+
+   То КАЖДЫЙ request блок должен выглядеть так:
+   ```json
+   {
+     "type": "request",
+     "method": "POST",
+     "url": "/api/v1/mock/users",
+     "headers": {
+       "Content-Type": "application/json",
+       "Authorization": "Bearer token123"
+     }
+   }
+   ```
+
+   **Пример с кастомным header:**
+   Если указано:
+   - Header name: "X-API-Key"
+   - Header value: "secret_key_12345"
+
+   То блок должен выглядеть так:
+   ```json
+   {
+     "type": "request",
+     "headers": {
+       "Content-Type": "application/json",
+       "X-API-Key": "secret_key_12345"
+     }
+   }
+   ```
 
 4. **URL** - КРИТИЧЕСКИ ВАЖНО:
    - Сохраняй структуру пути из endpoint.path - все сегменты должны остаться на месте
@@ -51,13 +382,13 @@
 ==== ФОРМАТ ОТВЕТА ====
 Верни результат СТРОГО в JSON формате, без markdown разметки:
 {
-  "name": "Краткое название сценария",
-  "description": "Подробное описание того, что тестирует сценарий",
+  "name": "Название бизнес-процесса (например: 'Регистрация и вход пользователя')",
+  "description": "Описание полного бизнес-процесса от начала до конца (например: 'Полный цикл регистрации нового пользователя, входа в систему и получения данных профиля')",
   "blocks": [
     {
       "id": "block-1",
       "type": "request",
-      "name": "Создать пользователя",
+      "name": "Создать нового пользователя",
       "method": "POST",
       "url": "/api/v1/mock/users",
       "headers": {
@@ -68,41 +399,49 @@
         "last_name": "Петров",
         "email": "ivan.petrov@example.com",
         "age": 28
-      },
-      "expectedResponse": {
-        "success": true,
-        "data": {
-          "id": "{{uuid}}",
-          "first_name": "Иван",
-          "last_name": "Петров",
-          "email": "ivan.petrov@example.com",
-          "age": 28
-        }
       }
     },
     {
       "id": "block-2",
       "type": "validator",
-      "name": "Проверить что пользователь создан",
-      "rules": [
-        "status_code:201"
-      ]
+      "name": "Проверить успешное создание",
+      "rules": ["status_code:201"]
     },
     {
       "id": "block-3",
       "type": "request",
-      "name": "Получить пользователя по ID",
+      "name": "Получить данные созданного пользователя",
       "method": "GET",
-      "url": "/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000",
+      "url": "/api/v1/mock/users/{id}",
       "headers": {}
     },
     {
       "id": "block-4",
       "type": "validator",
-      "name": "Проверить что пользователь получен",
-      "rules": [
-        "status_code:200"
-      ]
+      "name": "Проверить получение данных",
+      "rules": ["status_code:200"]
+    },
+    {
+      "id": "block-5",
+      "type": "request",
+      "name": "Обновить email пользователя",
+      "method": "PUT",
+      "url": "/api/v1/mock/users/{id}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "payload": {
+        "first_name": "Иван",
+        "last_name": "Петров",
+        "email": "ivan.updated@example.com",
+        "age": 28
+      }
+    },
+    {
+      "id": "block-6",
+      "type": "validator",
+      "name": "Проверить успешное обновление",
+      "rules": ["status_code:200"]
     }
   ]
 }
@@ -148,31 +487,85 @@
 - Для проверки: кодов ответа (обязательно!), наличия обязательных полей, валидации данных
 - Валидатор проверяет ответ от ПРЕДЫДУЩЕГО request блока
 
-**Правила валидации (rules) - ВСЕГДА НЕПУСТОЙ МАССИВ:**
+**Правила валидации - ДВА СПОСОБА:**
 
-**⚠️ ИСПОЛЬЗУЙ ТОЛЬКО status_code:**
-- Validator блоки должны проверять ТОЛЬКО HTTP код ответа
-- НЕ добавляй правила contains, schema_valid и другие
-- Одно правило на validator: ["status_code:XXX"]
+**СПОСОБ 1: Простая валидация по rules (для проверки HTTP кода):**
+- Validator блоки могут использовать простые правила для проверки HTTP кода
+- Формат: `"rules": ["status_code:XXX"]`
+- Примеры:
+  * GET запрос → `"rules": ["status_code:200"]`
+  * POST запрос → `"rules": ["status_code:201"]`
+  * DELETE запрос → `"rules": ["status_code:200"]`
+  * Ошибка 404 → `"rules": ["status_code:404"]`
 
-**Формат правила:**
-- "status_code:200" - для успешного GET/PUT/PATCH запроса
-- "status_code:201" - для успешного POST запроса (создание)
-- "status_code:204" - для успешного DELETE запроса (опционально)
-- "status_code:400" - для запроса с невалидными данными
-- "status_code:404" - для запроса несуществующего ресурса
-- "status_code:409" - для конфликта (например, дубликат email)
+**СПОСОБ 2: Гибкая валидация через скрипты (рекомендуется для сложной логики):**
+- Для сложных проверок используй JavaScript или Python скрипты
+- Скрипт имеет доступ к:
+  * `response` - ответ от API
+  * `statusCode` - HTTP код ответа
+  * `context` - объект с переменными из предыдущих запросов
+- Скрипт должен вернуть:
+  * `true/false` - простой результат валидации
+  * `{isValid: boolean, errors: []}` - детальный результат
 
-**Примеры ПРАВИЛЬНЫХ rules:**
-- GET запрос → rules: ["status_code:200"] ✅
-- POST запрос → rules: ["status_code:201"] ✅
-- DELETE запрос → rules: ["status_code:200"] ✅
-- POST с невалидными данными → rules: ["status_code:400"] ✅
+**Примеры скриптов JavaScript:**
 
-**Примеры НЕПРАВИЛЬНЫХ rules:**
-- rules: ["status_code:200", "contains:data"] ❌ (НЕ используй contains!)
-- rules: ["status_code:201", "schema_valid"] ❌ (НЕ используй schema_valid!)
-- rules: ["status_code:200", "contains:success", "contains:total"] ❌ (Слишком сложно!)
+```javascript
+// Проверка наличия пользователя в списке
+var users = response.data;
+var result = users && users.length > 0;
+result; // вернуть true/false
+```
+
+```javascript
+// Проверка конкретных полей с использованием контекста
+var userData = response.data;
+var expectedEmail = context.email;
+
+if (userData.email !== expectedEmail) {
+    ({isValid: false, errors: ["Email не совпадает"]});
+} else if (!userData.id) {
+    ({isValid: false, errors: ["ID отсутствует"]});
+} else {
+    ({isValid: true});
+}
+```
+
+**Примеры скриптов Python:**
+
+```python
+# Проверка наличия данных
+users = response.get('data', [])
+result = len(users) > 0
+```
+
+```python
+# Сложная валидация с использованием контекста
+user_data = response.get('data', {})
+expected_email = context.get('email')
+
+errors = []
+if user_data.get('email') != expected_email:
+    errors.append("Email не совпадает")
+if not user_data.get('id'):
+    errors.append("ID отсутствует")
+
+result = {
+    'isValid': len(errors) == 0,
+    'errors': errors if errors else None
+}
+```
+
+**Формат validator блока со скриптом:**
+```json
+{
+  "id": "block-2",
+  "type": "validator",
+  "name": "Проверить что пользователь создан и email правильный",
+  "scriptType": "javascript",
+  "script": "var data = response.data;\nvar isValid = data && data.email === context.email && data.id;\n({isValid: isValid, errors: isValid ? [] : ['Данные не валидны']});"
+}
+```
 
 **Примеры использования validator блоков (ОБРАТИ ВНИМАНИЕ НА rules):**
 
@@ -206,10 +599,18 @@ request (DELETE) ← НЕТ validator после GET
 
 ==== ФИНАЛЬНАЯ ПРОВЕРКА ПЕРЕД ГЕНЕРАЦИЕЙ ====
 
-✅ ОБЯЗАТЕЛЬНО проверь структуру блоков:
-1. После КАЖДОГО request блока идёт validator блок
-2. У КАЖДОГО validator блока есть поле "rules" с минимум 1 правилом
-3. Каждый validator проверяет минимум "status_code"
+✅ ОБЯЗАТЕЛЬНО проверь:
+
+**1. БИЗНЕС-ПРОЦЕСС:**
+- Сценарий описывает СВЯЗНЫЙ бизнес-процесс (не просто набор CRUD)
+- Запросы логически связаны между собой
+- Используются данные из предыдущих запросов (переменные {id}, {email}, и т.д.)
+- Название и описание отражают БИЗНЕС-ЦЕЛЬ, а не технические действия
+
+**2. СТРУКТУРА БЛОКОВ:**
+- После КАЖДОГО request блока идёт validator блок
+- У КАЖДОГО validator блока есть поле "rules" с минимум 1 правилом
+- Каждый validator проверяет минимум "status_code"
 
 ❌ НЕПРАВИЛЬНО - validator без rules:
 {
@@ -224,14 +625,78 @@ request (DELETE) ← НЕТ validator после GET
   {"type": "request", "method": "GET", ...}  // ❌ НЕТ validator после первого request
 ]
 
-✅ ПРАВИЛЬНО:
-[
-  {"type": "request", "method": "POST", "url": "/api/v1/mock/users", ...},
-  {"type": "validator", "rules": ["status_code:201"]},
-  {"type": "request", "method": "GET", "url": "/api/v1/mock/users", ...},
-  {"type": "validator", "rules": ["status_code:200"]},
-  {"type": "request", "method": "DELETE", "url": "/api/v1/mock/users/550e8400-e29b-41d4-a916-446655440000"},
-  {"type": "validator", "rules": ["status_code:200"]}
-]
+❌ НЕПРАВИЛЬНО - просто набор CRUD без логики:
+{
+  "name": "CRUD операции",  // ❌ Не описывает бизнес-процесс
+  "blocks": [
+    {"type": "request", "method": "POST", "url": "/api/v1/mock/users", ...},
+    {"type": "validator", "rules": ["status_code:201"]},
+    {"type": "request", "method": "GET", "url": "/api/v1/mock/users/550e8400-...", ...},  // ❌ Статичный ID
+    {"type": "validator", "rules": ["status_code:200"]},
+    {"type": "request", "method": "DELETE", "url": "/api/v1/mock/users/550e8400-...", ...},  // ❌ Другой ID
+    {"type": "validator", "rules": ["status_code:200"]}
+  ]
+}
 
-⚠️ ВАЖНО: rules содержат ТОЛЬКО одно правило - status_code!
+✅ ПРАВИЛЬНО - связный бизнес-процесс:
+{
+  "name": "Регистрация и управление профилем пользователя",  // ✅ Описывает бизнес-процесс
+  "description": "Создание нового пользователя, получение его данных и обновление профиля",
+  "blocks": [
+    {"type": "request", "method": "POST", "url": "/api/v1/mock/users", "name": "Создать пользователя", ...},
+    {"type": "validator", "rules": ["status_code:201"]},
+    {"type": "request", "method": "GET", "url": "/api/v1/mock/users/{id}", "name": "Получить созданного пользователя", ...},  // ✅ Использует {id}
+    {"type": "validator", "rules": ["status_code:200"]},
+    {"type": "request", "method": "PUT", "url": "/api/v1/mock/users/{id}", "name": "Обновить профиль", ...},  // ✅ Использует тот же {id}
+    {"type": "validator", "rules": ["status_code:200"]}
+  ]
+}
+
+⚠️ ВАЖНО:
+- rules содержат ТОЛЬКО одно правило - status_code
+- Используй переменные {id} для связи между запросами
+- Название отражает БИЗНЕС-ПРОЦЕСС, а не технические действия
+- ВСЕ URL берутся ТОЛЬКО из endpoint.path - НЕ придумывай новые пути!
+
+🔴 ФИНАЛЬНАЯ ПРОВЕРКА ПЕРЕД ОТПРАВКОЙ РЕЗУЛЬТАТА:
+
+1. **Проверка URL:**
+   - [ ] Открой {{endpoint}} и найди поле "path"
+   - [ ] Убедись что КАЖДЫЙ url в blocks использует ТОЛЬКО путь из endpoint.path
+   - [ ] Если ты использовал /api/v1/auth/login - УДАЛИ этот блок (его нет в endpoint.path)
+   - [ ] Если endpoint.path="/api/v1/mock/users" - url должен быть "/api/v1/mock/users" (или с {id})
+
+2. **Проверка переменных:**
+   - [ ] Параметры пути ({id}) заменены на переменные: /api/v1/mock/users/{id} ✅
+   - [ ] НЕ оставлены как есть: /api/v1/mock/users/{id} ❌
+
+3. **Проверка payload (КРИТИЧЕСКИ ВАЖНО!):**
+   - [ ] Открой {{endpoint}} и найди поле "requestSchema"
+   - [ ] КАЖДОЕ поле в payload взято из requestSchema.properties
+   - [ ] Имена полей ТОЧНО совпадают с requestSchema (first_name, НЕ name!)
+   - [ ] ВСЕ обязательные поля (required) включены в payload
+   - [ ] НЕ добавлены выдуманные поля типа "name", "role", "username"
+
+   **Пример проверки:**
+   Если requestSchema содержит: `{"first_name": ..., "last_name": ..., "email": ..., "age": ...}`
+   То payload ДОЛЖЕН содержать: `{"first_name": "Иван", "last_name": "Петров", "email": "...", "age": 28}`
+   А НЕ: `{"name": "Иван Петров", "email": "...", "role": "admin"}` ❌
+
+4. **Проверка validator блоков:**
+   - [ ] После КАЖДОГО request есть validator
+   - [ ] Каждый validator имеет либо rules, либо script
+
+❌ КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО:
+- Придумывать пути типа /auth/login, /auth/register, /api/orders
+- Упрощать пути: /api/v1/mock/users → /api/users
+- Оставлять параметры без замены: /users/{id} вместо /users/550e8400-...
+- Придумывать поля в payload которых нет в requestSchema (name, role, username и т.д.)
+- Использовать поле "name" вместо "first_name" + "last_name"
+- Пропускать обязательные поля из requestSchema
+
+✅ РАЗРЕШЕНО:
+- Использовать ТОЛЬКО пути из endpoint.path
+- Заменять параметры на тестовые значения или переменные {id}
+- Сохранять полную структуру пути с /api, /v1, /mock
+- Использовать ТОЛЬКО поля из requestSchema.properties
+- Точно следовать именам полей из requestSchema

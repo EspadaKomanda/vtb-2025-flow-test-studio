@@ -149,15 +149,25 @@ public class ValidatorService {
      * Правила формата: ["status_code:200", "schema_valid", "contains:field"]
      */
     public BlockResultDto.ValidationResultDto validateByRules(Object response, List<String> rules, Integer statusCode) {
+        log.info("🔍 Starting validation with {} rules. StatusCode: {}", rules.size(), statusCode);
+
         List<String> errors = new ArrayList<>();
         boolean isValid = true;
 
         for (String rule : rules) {
+            log.debug("Checking rule: {}", rule);
+
             if (rule.startsWith("status_code:")) {
                 String expectedCode = rule.split(":")[1];
+                log.info("Validating status_code: expected={}, actual={}", expectedCode, statusCode);
+
                 if (statusCode == null || !String.valueOf(statusCode).equals(expectedCode)) {
-                    errors.add("Ожидался код ответа " + expectedCode + ", получен " + statusCode);
+                    String error = "Ожидался код ответа " + expectedCode + ", получен " + statusCode;
+                    errors.add(error);
                     isValid = false;
+                    log.error("❌ Status code validation FAILED: {}", error);
+                } else {
+                    log.info("✅ Status code validation PASSED: {}", expectedCode);
                 }
             } else if (rule.equals("schema_valid")) {
                 // Проверка что ответ является валидным JSON
@@ -181,6 +191,8 @@ public class ValidatorService {
                 }
             }
         }
+
+        log.info("🏁 Validation complete: isValid={}, errors={}", isValid, errors.size());
 
         return BlockResultDto.ValidationResultDto.builder()
                 .isValid(isValid)

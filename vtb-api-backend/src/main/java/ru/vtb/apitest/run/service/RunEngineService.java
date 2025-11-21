@@ -38,6 +38,7 @@ public class RunEngineService {
     private final ScenarioService scenarioService;
     private final HttpExecutorService httpExecutorService;
     private final ValidatorService validatorService;
+    private final ru.vtb.apitest.validator.service.ScriptExecutorService scriptExecutorService;
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
 
@@ -241,6 +242,9 @@ public class RunEngineService {
         Object lastResponse = null;
         Integer lastStatusCode = null;
 
+        // Контекст для хранения переменных между запросами
+        ExecutionContext executionContext = new ExecutionContext();
+
         for (int i = 0; i < blocks.size(); i++) {
             // Проверка на остановку
             if (context.isStopped()) {
@@ -259,23 +263,56 @@ public class RunEngineService {
 
             // Выполняем блок в зависимости от типа
             if ("request".equalsIgnoreCase(block.getType())) {
+                // Подставляем переменные в URL и payload
+                String originalUrl = block.getUrl();
+                Object originalPayload = block.getPayload();
+
+                if (originalUrl != null) {
+                    block.setUrl(executionContext.substituteVariables(originalUrl));
+                    log.debug("URL after substitution: {} -> {}", originalUrl, block.getUrl());
+                }
+
+                if (originalPayload != null) {
+                    block.setPayload(executionContext.substituteVariablesInObject(originalPayload));
+                    log.debug("Payload after substitution: {}", block.getPayload());
+                }
+
+                // Выполняем запрос
                 HttpExecutorService.ExecutionResult result = executeAndSaveBlock(runId, block, i + 1, blocks.size());
+
+                // Восстанавливаем оригинальные значения (чтобы не портить блок для повторных запусков)
+                block.setUrl(originalUrl);
+                block.setPayload(originalPayload);
+
                 // Сохраняем последний ответ для валидаторов
                 lastResponse = result.getResponse();
                 lastStatusCode = result.getStatusCode();
+
+                // Извлекаем переменные из ответа для использования в следующих блоках
+                executionContext.extractVariablesFromResponse(result.getResponse());
+                log.info("Extracted variables from response: {}", executionContext.getAllVariables().keySet());
+
                 // Request блоки больше не прерывают выполнение - валидацию делает validator блок
 
             } else if ("validator".equalsIgnoreCase(block.getType())) {
-                boolean validatorSuccess = executeValidatorBlock(runId, block, lastResponse, lastStatusCode);
+                log.info("Executing validator block: {} with rules: {}, script type: {}",
+                        block.getId(), block.getRules(), block.getScriptType());
+                log.info("Last status code for validation: {}", lastStatusCode);
+
+                boolean validatorSuccess = executeValidatorBlock(runId, block, lastResponse, lastStatusCode, executionContext);
+
+                log.info("Validator block {} result: {}", block.getId(), validatorSuccess ? "SUCCESS" : "FAILED");
 
                 // Если validator блок провалился - прерываем выполнение
                 if (!validatorSuccess) {
-                    log.error("Validator block {} failed, stopping execution", block.getId());
+                    log.error("❌ Validator block {} FAILED - STOPPING execution chain", block.getId());
                     throw new RunEngineException(
                             "Валидация '" + block.getName() + "' (id: " + block.getId() + ") провалилась",
                             RunEngineException.Status.EXECUTION_FAILED
                     );
                 }
+
+                log.info("✅ Validator block {} PASSED - continuing execution", block.getId());
             }
 
             // Отправляем прогресс через WebSocket
@@ -287,8 +324,14 @@ public class RunEngineService {
      * Выполнить блок и сохранить результат
      */
     private HttpExecutorService.ExecutionResult executeAndSaveBlock(UUID runId, BlockDto block, int current, int total) {
+        // Засекаем время начала
+        long startTime = System.currentTimeMillis();
+
         // Выполняем HTTP запрос
         HttpExecutorService.ExecutionResult result = httpExecutorService.executeBlock(block);
+
+        // Засекаем время окончания
+        long executionTimeMs = System.currentTimeMillis() - startTime;
 
         // Валидируем ответ, если есть expected_response
         BlockResultDto.ValidationResultDto validationResult = null;
@@ -326,21 +369,45 @@ public class RunEngineService {
             validationResultForDb = objectMapper.convertValue(validationResult, Map.class);
         }
 
+        // Конвертируем payload для сохранения в БД
+        Map<String, Object> payloadForDb = null;
+        if (block.getPayload() != null) {
+            try {
+                // Конвертируем payload в Map для JSONB
+                if (block.getPayload() instanceof Map) {
+                    payloadForDb = objectMapper.convertValue(block.getPayload(), Map.class);
+                } else {
+                    // Если payload - не Map, сериализуем через JSON
+                    String json = objectMapper.writeValueAsString(block.getPayload());
+                    payloadForDb = objectMapper.readValue(json, Map.class);
+                }
+            } catch (Exception e) {
+                log.warn("Failed to convert payload for DB: {}", e.getMessage());
+            }
+        }
+
         BlockResultEntity blockResult = BlockResultEntity.builder()
                 .runId(runId)
                 .blockId(block.getId())
+                .blockName(block.getName())
+                .blockType(block.getType())
                 .status(result.isSuccess() ?
                         BlockResultEntity.BlockStatus.SUCCESS :
                         BlockResultEntity.BlockStatus.FAILED)
                 .statusCode(result.getStatusCode())
+                .method(block.getMethod())
+                .url(block.getUrl())
+                .headers(block.getHeaders())
+                .payload(payloadForDb)
                 .response(responseForDb)
                 .error(result.getError())
                 .validationResult(validationResultForDb)
+                .executionTimeMs(executionTimeMs)
                 .build();
 
         blockResultRepository.save(blockResult);
 
-        log.info("Block {} completed with status: {}", block.getId(), blockResult.getStatus());
+        log.info("Block {} completed with status: {} in {}ms", block.getId(), blockResult.getStatus(), executionTimeMs);
 
         return result;
     }
@@ -349,30 +416,57 @@ public class RunEngineService {
      * Выполнить блок валидации
      * @return true если валидация прошла успешно, false если провалилась
      */
-    private boolean executeValidatorBlock(UUID runId, BlockDto block, Object lastResponse, Integer lastStatusCode) {
-        log.info("Executing validator block: {}", block.getId());
+    private boolean executeValidatorBlock(UUID runId, BlockDto block, Object lastResponse, Integer lastStatusCode, ExecutionContext executionContext) {
+        log.info("📋 Executing validator block: {} ({})", block.getId(), block.getName());
+        log.info("Rules: {}, Script type: {}", block.getRules(), block.getScriptType());
+
+        // Засекаем время начала
+        long startTime = System.currentTimeMillis();
 
         if (lastResponse == null) {
-            log.warn("No previous response to validate for block: {}", block.getId());
-            // Сохраняем результат с предупреждением
+            log.error("❌ No previous response to validate for block: {}", block.getId());
             BlockResultEntity blockResult = BlockResultEntity.builder()
                     .runId(runId)
                     .blockId(block.getId())
+                    .blockName(block.getName())
+                    .blockType(block.getType())
                     .status(BlockResultEntity.BlockStatus.FAILED)
                     .error("Нет предыдущего ответа для валидации")
+                    .executionTimeMs(System.currentTimeMillis() - startTime)
                     .build();
             blockResultRepository.save(blockResult);
             return false;
         }
 
-        // Выполняем валидацию по правилам
         BlockResultDto.ValidationResultDto validationResult = null;
-        if (block.getRules() != null && !block.getRules().isEmpty()) {
+
+        // Проверяем есть ли скрипт валидации
+        if (block.getScript() != null && !block.getScript().trim().isEmpty()) {
+            // Используем скрипт для валидации
+            log.info("Using script-based validation ({})", block.getScriptType());
+            validationResult = scriptExecutorService.executeScript(
+                    block.getScript(),
+                    block.getScriptType(),
+                    lastResponse,
+                    lastStatusCode,
+                    executionContext
+            );
+            log.info("Script validation returned: isValid={}", validationResult.getIsValid());
+        } else if (block.getRules() != null && !block.getRules().isEmpty()) {
+            // Используем простую валидацию по правилам
+            log.info("Using rules-based validation with {} rules", block.getRules().size());
             validationResult = validatorService.validateByRules(
                     lastResponse,
                     block.getRules(),
                     lastStatusCode
             );
+            log.info("Rules validation returned: isValid={}", validationResult.getIsValid());
+        } else {
+            log.warn("⚠️ Validator block {} has neither rules nor script!", block.getId());
+            validationResult = BlockResultDto.ValidationResultDto.builder()
+                    .isValid(false)
+                    .errors(List.of("Валидатор не содержит ни правил, ни скрипта"))
+                    .build();
         }
 
         // Конвертируем ValidationResultDto в Map для Hibernate
@@ -384,20 +478,28 @@ public class RunEngineService {
         // Определяем успешность валидации
         boolean isValid = validationResult != null && validationResult.getIsValid();
 
+        // Засекаем время окончания
+        long executionTimeMs = System.currentTimeMillis() - startTime;
+
+        log.info("Final validation result for block {}: isValid={}", block.getId(), isValid);
+
         // Сохраняем результат валидации
         BlockResultEntity blockResult = BlockResultEntity.builder()
                 .runId(runId)
                 .blockId(block.getId())
+                .blockName(block.getName())
+                .blockType(block.getType())
                 .status(isValid ?
                         BlockResultEntity.BlockStatus.SUCCESS :
                         BlockResultEntity.BlockStatus.FAILED)
                 .validationResult(validationResultForDb)
                 .error(!isValid ? "Validation failed" : null)
+                .executionTimeMs(executionTimeMs)
                 .build();
 
         blockResultRepository.save(blockResult);
 
-        log.info("Validator block {} completed with status: {}", block.getId(), blockResult.getStatus());
+        log.info("Validator block {} saved to DB with status: {} in {}ms", block.getId(), blockResult.getStatus(), executionTimeMs);
 
         return isValid;
     }
@@ -549,11 +651,18 @@ public class RunEngineService {
 
         return BlockResultDto.builder()
                 .blockId(entity.getBlockId())
+                .blockName(entity.getBlockName())
+                .blockType(entity.getBlockType())
                 .status(entity.getStatus())
                 .statusCode(entity.getStatusCode())
+                .method(entity.getMethod())
+                .url(entity.getUrl())
+                .headers(entity.getHeaders())
+                .payload(entity.getPayload())
                 .response(entity.getResponse())
                 .error(entity.getError())
                 .validationResult(validationDto)
+                .executionTimeMs(entity.getExecutionTimeMs())
                 .build();
     }
 

@@ -38,4 +38,14 @@ public class GenerateScenarioRequestDto {
      * Дополнительные инструкции для AI
      */
     private String additionalInstructions;
+
+    /**
+     * Название header для авторизации (например: "Authorization", "X-API-Key")
+     */
+    private String authHeaderName;
+
+    /**
+     * Значение header для авторизации (например: "Bearer token")
+     */
+    private String authHeaderValue;
 }

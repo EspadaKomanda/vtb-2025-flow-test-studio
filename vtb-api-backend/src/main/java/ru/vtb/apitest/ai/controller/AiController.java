@@ -9,8 +9,10 @@ import org.springframework.web.bind.annotation.*;
 import ru.vtb.apitest.ai.dto.GenerateRequestDto;
 import ru.vtb.apitest.ai.dto.GenerateScenarioRequestDto;
 import ru.vtb.apitest.ai.dto.GenerateScenarioResponseDto;
+import ru.vtb.apitest.ai.dto.RegenerateBlockRequestDto;
 import ru.vtb.apitest.ai.service.AiGeneratorService;
 import ru.vtb.apitest.ai.service.AiScenarioGeneratorService;
+import ru.vtb.apitest.ai.service.AiBlockRegeneratorService;
 import ru.vtb.apitest.scenario.dto.BlockDto;
 
 import java.util.Map;
@@ -24,6 +26,7 @@ public class AiController {
 
     private final AiGeneratorService aiGeneratorService;
     private final AiScenarioGeneratorService aiScenarioGeneratorService;
+    private final AiBlockRegeneratorService aiBlockRegeneratorService;
 
     @PostMapping("/generate")
     @Operation(summary = "Сгенерировать тестовые данные")
@@ -94,6 +97,24 @@ public class AiController {
                 "success", true,
                 "message", "Генерация сценариев запущена. Прогресс будет отправлен через WebSocket на топик /topic/ai-progress/" + request.getProjectId(),
                 "taskId", request.getProjectId().toString()
+        ));
+    }
+
+    @PostMapping("/regenerate-block/{blockId}")
+    @Operation(summary = "Регенерировать блок и все последующие блоки с учетом комментария")
+    public ResponseEntity<Map<String, Object>> regenerateBlockWithComment(
+            @PathVariable String blockId,
+            @Valid @RequestBody RegenerateBlockRequestDto request) {
+
+        BlockDto updatedBlock = aiBlockRegeneratorService.regenerateBlockAndFollowing(blockId, request.getComment());
+
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "data", Map.of(
+                        "payload", updatedBlock.getPayload(),
+                        "blockId", blockId
+                ),
+                "message", "Блок и последующие блоки успешно перегенерированы"
         ));
     }
 }

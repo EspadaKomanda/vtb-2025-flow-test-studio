@@ -101,12 +101,28 @@ public class PromptTemplateService {
      * Шаблон для генерации тестового сценария для конкретного эндпоинта
      * @param endpoint JSON-строка с описанием эндпоинта
      * @param additionalInstructions дополнительные инструкции от пользователя
+     * @param authHeaderName название header для авторизации (опционально)
+     * @param authHeaderValue значение header для авторизации (опционально)
      * @return промпт для AI с инструкциями по генерации сценария
      */
-    public String getGenerateScenarioPrompt(String endpoint, String additionalInstructions) {
+    public String getGenerateScenarioPrompt(String endpoint, String additionalInstructions,
+                                           String authHeaderName, String authHeaderValue) {
+        // Формируем инструкции по authorization header
+        String authInstructions = "";
+        if (authHeaderName != null && !authHeaderName.trim().isEmpty() &&
+            authHeaderValue != null && !authHeaderValue.trim().isEmpty()) {
+            authInstructions = String.format(
+                "\n\n==== AUTHORIZATION HEADER ====\n" +
+                "Добавь следующий header ко ВСЕМ request блокам:\n" +
+                "\"%s\": \"%s\"\n\n" +
+                "ВАЖНО: Этот header должен быть добавлен в поле \"headers\" КАЖДОГО request блока!",
+                authHeaderName, authHeaderValue
+            );
+        }
+
         return fillTemplate("generate_scenario.txt", Map.of(
                 "endpoint", endpoint != null ? endpoint : "{}",
-                "additional_instructions", additionalInstructions != null ? additionalInstructions : "Нет дополнительных инструкций"
+                "additional_instructions", (additionalInstructions != null ? additionalInstructions : "Нет дополнительных инструкций") + authInstructions
         ));
     }
 }

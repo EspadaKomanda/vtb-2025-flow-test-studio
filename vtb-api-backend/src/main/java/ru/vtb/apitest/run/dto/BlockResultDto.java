@@ -6,6 +6,7 @@ import lombok.*;
 import ru.vtb.apitest.run.entity.BlockResultEntity;
 
 import java.util.List;
+import java.util.Map;
 
 @Getter
 @Setter
@@ -14,11 +15,18 @@ import java.util.List;
 @AllArgsConstructor
 public class BlockResultDto {
     private String blockId;
+    private String blockName;
+    private String blockType;
     private BlockResultEntity.BlockStatus status;
     private Integer statusCode;
-    private Object response;
+    private String method;
+    private String url;
+    private Map<String, String> headers;
+    private Map<String, Object> payload;
+    private Map<String, Object> response;
     private String error;
     private ValidationResultDto validationResult;
+    private Long executionTimeMs;
 
     @Getter
     @Setter

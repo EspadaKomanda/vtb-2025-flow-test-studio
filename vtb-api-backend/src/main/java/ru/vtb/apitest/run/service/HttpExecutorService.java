@@ -39,12 +39,12 @@ public class HttpExecutorService {
         log.debug("Executing block: {} - {} {}", block.getId(), block.getMethod(), block.getUrl());
 
         try {
-            String responseBody = executeRequest(block);
+            ResponseWithStatus result = executeRequest(block);
 
             // Парсим ответ
-            Object parsedResponse = parseResponse(responseBody);
+            Object parsedResponse = parseResponse(result.body);
 
-            return ExecutionResult.success(parsedResponse);
+            return ExecutionResult.success(parsedResponse, result.statusCode);
 
         } catch (WebClientResponseException e) {
             // HTTP ошибка (4xx, 5xx)
@@ -65,7 +65,7 @@ public class HttpExecutorService {
     /**
      * Выполнить HTTP запрос
      */
-    private String executeRequest(BlockDto block) {
+    private ResponseWithStatus executeRequest(BlockDto block) {
         WebClient.RequestHeadersUriSpec<?> requestSpec;
 
         // Выбираем метод запроса
@@ -106,19 +106,23 @@ public class HttpExecutorService {
         // Добавляем body для POST/PUT/PATCH
         if (block.getPayload() != null &&
                 ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method))) {
-            return ((WebClient.RequestBodySpec) headersSpec)
+            var entity = ((WebClient.RequestBodySpec) headersSpec)
                     .bodyValue(block.getPayload())
                     .retrieve()
-                    .bodyToMono(String.class)
+                    .toEntity(String.class)
                     .timeout(Duration.ofSeconds(30))
                     .block();
+
+            return new ResponseWithStatus(entity.getBody(), entity.getStatusCode().value());
         } else {
             // Для GET и DELETE просто выполняем запрос
-            return headersSpec
+            var entity = headersSpec
                     .retrieve()
-                    .bodyToMono(String.class)
+                    .toEntity(String.class)
                     .timeout(Duration.ofSeconds(30))
                     .block();
+
+            return new ResponseWithStatus(entity.getBody(), entity.getStatusCode().value());
         }
     }
 
@@ -174,11 +178,11 @@ public class HttpExecutorService {
         private String error;
         private Integer statusCode;
 
-        public static ExecutionResult success(Object response) {
+        public static ExecutionResult success(Object response, Integer statusCode) {
             return ExecutionResult.builder()
                     .success(true)
                     .response(response)
-                    .statusCode(200)
+                    .statusCode(statusCode)
                     .build();
         }
 
@@ -190,5 +194,15 @@ public class HttpExecutorService {
                     .response(responseBody)
                     .build();
         }
+    }
+
+    /**
+     * Обертка для ответа с телом и статус кодом
+     */
+    @lombok.Data
+    @lombok.AllArgsConstructor
+    private static class ResponseWithStatus {
+        private String body;
+        private int statusCode;
     }
 }

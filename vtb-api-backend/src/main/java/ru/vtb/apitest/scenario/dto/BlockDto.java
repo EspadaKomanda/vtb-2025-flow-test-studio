@@ -31,5 +31,7 @@ public class BlockDto {
     private Object expectedResponse;
 
     // Для блоков типа 'validator'
-    private List<String> rules; // ['status_code:200', 'schema_valid']
+    private List<String> rules; // ['status_code:200', 'schema_valid'] - простая валидация
+    private String script; // JavaScript или Python код для гибкой валидации
+    private String scriptType; // 'javascript' или 'python'
 }

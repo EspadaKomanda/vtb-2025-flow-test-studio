@@ -39,6 +39,7 @@ public class AiScenarioGeneratorService {
     private final PromptTemplateService promptTemplateService;
     private final ObjectMapper objectMapper;
     private final SimpMessagingTemplate messagingTemplate;
+    private final OpenApiResolverService openApiResolverService;
 
     /**
      * Сгенерировать тестовые сценарии на основе API спецификации (асинхронно)
@@ -107,6 +108,8 @@ public class AiScenarioGeneratorService {
                         request.getProjectId(),
                         endpoint,
                         request.getAdditionalInstructions(),
+                        request.getAuthHeaderName(),
+                        request.getAuthHeaderValue(),
                         taskId
                     );
                     generatedScenarios.add(scenario);
@@ -165,73 +168,62 @@ public class AiScenarioGeneratorService {
 
     /**
      * Шаг 1: Создать карту API из спецификации (с прогрессом и retry)
+     * Резолвит все $ref ссылки перед отправкой в AI
      */
     private GenerateScenarioResponseDto.ApiMapDto createApiMapWithProgress(
             GenerateScenarioRequestDto request, String taskId) {
         String apiSpec = request.getApiSpec();
 
-        // Используем шаблон из PromptTemplateService
-        String prompt = promptTemplateService.getCreateApiMapPrompt(apiSpec);
+        // НОВОЕ: Резолвим все $ref ссылки и парсим OpenAPI напрямую
+        // Это устраняет галлюцинации AI и гарантирует корректные схемы
+        log.info("Resolving $ref links in OpenAPI specification...");
+        sendProgress(AiProgressDto.stepStarted(taskId, "RESOLVE_REFS", "Парсинг и резолвинг OpenAPI спецификации"));
 
-        // Отправляем запрос с retry и обработкой прогресса
-        String aiResponse = chatGptService.sendRequestWithRetry(prompt, retryInfo -> {
-            sendProgress(AiProgressDto.retryAttempt(
-                taskId,
-                "API_MAP_REQUEST",
-                retryInfo.getAttempt(),
-                retryInfo.getMaxAttempts(),
-                retryInfo.getReason()
-            ));
-        });
+        // Парсим OpenAPI и извлекаем эндпоинты с полностью развёрнутыми схемами
+        List<Map<String, Object>> endpointsData = openApiResolverService.extractEndpointsWithResolvedSchemas(apiSpec);
 
-        // Парсим с умной эскалацией (Fix → Retry → Fix → Retry)
-        Object parsed = chatGptService.parseJsonResponseWithSmartRetry(
-            aiResponse,
-            prompt,
-            retryInfo -> {
-                // Определяем тип retry для правильного сообщения
-                String stepName = retryInfo.getReason().contains("Fix") || retryInfo.getReason().contains("исправляет") ?
-                    "API_MAP_FIX" : "API_MAP_RETRY";
-
-                sendProgress(AiProgressDto.retryAttempt(
-                    taskId,
-                    stepName,
-                    retryInfo.getAttempt(),
-                    retryInfo.getMaxAttempts(),
-                    retryInfo.getReason()
-                ));
-            }
-        );
-
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> responseMap = (Map<String, Object>) parsed;
-
-            String description = (String) responseMap.get("description");
-
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> endpointsData =
-                (List<Map<String, Object>>) responseMap.get("endpoints");
-
-            List<GenerateScenarioResponseDto.EndpointInfo> endpoints = endpointsData.stream()
-                .map(ep -> GenerateScenarioResponseDto.EndpointInfo.builder()
-                    .path((String) ep.get("path"))
-                    .method((String) ep.get("method"))
-                    .description((String) ep.get("description"))
-                    .requestSchema(ep.get("requestSchema"))
-                    .responseSchema(ep.get("responseSchema"))
-                    .build())
-                .collect(Collectors.toList());
-
-            return GenerateScenarioResponseDto.ApiMapDto.builder()
-                    .description(description)
-                    .endpoints(endpoints)
-                    .build();
-
-        } catch (Exception e) {
-            log.error("Failed to parse API map response", e);
-            throw new RuntimeException("Не удалось распарсить карту API", e);
+        if (endpointsData.isEmpty()) {
+            log.warn("No endpoints found in OpenAPI specification");
+            throw new RuntimeException("В OpenAPI спецификации не найдено эндпоинтов");
         }
+
+        // Конвертируем в EndpointInfo объекты
+        List<GenerateScenarioResponseDto.EndpointInfo> endpoints = endpointsData.stream()
+            .map(ep -> {
+                try {
+                    return GenerateScenarioResponseDto.EndpointInfo.builder()
+                        .path((String) ep.get("path"))
+                        .method((String) ep.get("method"))
+                        .description((String) ep.get("description"))
+                        .requestSchema(ep.get("requestSchema"))
+                        .responseSchema(ep.get("responseSchema"))
+                        .build();
+                } catch (Exception e) {
+                    log.error("Failed to convert endpoint: {} {}", ep.get("method"), ep.get("path"), e);
+                    return null;
+                }
+            })
+            .filter(Objects::nonNull)
+            .collect(Collectors.toList());
+
+        log.info("Extracted {} endpoints with fully resolved schemas", endpoints.size());
+
+        // Проверяем что схемы действительно развёрнуты (без $ref)
+        for (GenerateScenarioResponseDto.EndpointInfo endpoint : endpoints) {
+            try {
+                String endpointJson = objectMapper.writeValueAsString(endpoint);
+                if (openApiResolverService.containsUnresolvedRefs(endpointJson)) {
+                    log.warn("Endpoint {} {} still contains $ref links", endpoint.getMethod(), endpoint.getPath());
+                }
+            } catch (Exception e) {
+                log.error("Failed to check endpoint for refs", e);
+            }
+        }
+
+        return GenerateScenarioResponseDto.ApiMapDto.builder()
+                .description("API с " + endpoints.size() + " эндпоинтами")
+                .endpoints(endpoints)
+                .build();
     }
 
     /**
@@ -242,9 +234,21 @@ public class AiScenarioGeneratorService {
             GenerateScenarioRequestDto request,
             String taskId) {
 
+        // ВАЖНО: Отправляем AI только базовую информацию БЕЗ схем
+        // Схемы огромные после резолвинга $ref и вызывают truncation
+        List<Map<String, String>> simplifiedEndpoints = apiMap.getEndpoints().stream()
+            .map(ep -> {
+                Map<String, String> simplified = new HashMap<>();
+                simplified.put("path", ep.getPath());
+                simplified.put("method", ep.getMethod());
+                simplified.put("description", ep.getDescription());
+                return simplified;
+            })
+            .collect(Collectors.toList());
+
         String endpointsJson;
         try {
-            endpointsJson = objectMapper.writeValueAsString(apiMap.getEndpoints());
+            endpointsJson = objectMapper.writeValueAsString(simplifiedEndpoints);
         } catch (Exception e) {
             throw new RuntimeException("Ошибка сериализации эндпоинтов", e);
         }
@@ -292,14 +296,20 @@ public class AiScenarioGeneratorService {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> selectedData = (List<Map<String, Object>>) parsed;
 
+            // AI вернула только path, method, description
+            // Нужно найти полные endpoints с схемами из apiMap
             return selectedData.stream()
-                .map(ep -> GenerateScenarioResponseDto.EndpointInfo.builder()
-                    .path((String) ep.get("path"))
-                    .method((String) ep.get("method"))
-                    .description((String) ep.get("description"))
-                    .requestSchema(ep.get("requestSchema"))
-                    .responseSchema(ep.get("responseSchema"))
-                    .build())
+                .map(selected -> {
+                    String path = (String) selected.get("path");
+                    String method = (String) selected.get("method");
+
+                    // Ищем полный endpoint с схемами в apiMap
+                    return apiMap.getEndpoints().stream()
+                        .filter(ep -> ep.getPath().equals(path) && ep.getMethod().equalsIgnoreCase(method))
+                        .findFirst()
+                        .orElse(null);
+                })
+                .filter(Objects::nonNull)
                 .collect(Collectors.toList());
 
         } catch (Exception e) {
@@ -315,6 +325,8 @@ public class AiScenarioGeneratorService {
             UUID projectId,
             GenerateScenarioResponseDto.EndpointInfo endpoint,
             String additionalInstructions,
+            String authHeaderName,
+            String authHeaderValue,
             String taskId) {
 
         String endpointJson;
@@ -327,7 +339,9 @@ public class AiScenarioGeneratorService {
         // Используем шаблон из PromptTemplateService
         String prompt = promptTemplateService.getGenerateScenarioPrompt(
             endpointJson,
-            additionalInstructions
+            additionalInstructions,
+            authHeaderName,
+            authHeaderValue
         );
 
         // Отправляем запрос с retry и обработкой прогресса
@@ -391,6 +405,21 @@ public class AiScenarioGeneratorService {
                     @SuppressWarnings("unchecked")
                     List<String> rules = (List<String>) blockData.get("rules");
                     block.setRules(rules);
+
+                    // Добавляем authorization header ко всем request блокам, если он указан
+                    if ("request".equalsIgnoreCase(block.getType()) &&
+                        authHeaderName != null && !authHeaderName.trim().isEmpty() &&
+                        authHeaderValue != null && !authHeaderValue.trim().isEmpty()) {
+
+                        // Создаём headers если их нет
+                        if (block.getHeaders() == null) {
+                            block.setHeaders(new HashMap<>());
+                        }
+
+                        // Добавляем authorization header
+                        block.getHeaders().put(authHeaderName, authHeaderValue);
+                        log.debug("Added auth header '{}' to block '{}'", authHeaderName, block.getId());
+                    }
 
                     return block;
                 })
