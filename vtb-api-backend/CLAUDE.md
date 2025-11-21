@@ -116,14 +116,20 @@ The codebase follows a **modular Spring Boot architecture** with clear separatio
    - Uses `ConcurrentHashMap<UUID, RunContext>` for managing active runs
 
 4. **ai/** - AI-powered test data generation
-   - `AiGeneratorService` - coordinates AI operations
+   - `AiGeneratorService` - coordinates AI operations for payload generation
+   - `AiScenarioGeneratorService` - full scenario generation with progress tracking
+   - `AiBlockRegeneratorService` - regenerates specific blocks in existing scenarios
    - `ChatGptService` - communicates with DeepSeek API (ChatGPT-compatible)
    - `PromptTemplateService` - loads templates from `src/main/resources/templates/`
+   - `OpenApiResolverService` - resolves $ref in OpenAPI specs using Swagger Parser
    - Generates payloads, analyzes OpenAPI specs, suggests improvements
+   - Real-time progress via WebSocket (`/topic/ai/{taskId}`)
 
 5. **validator/** - Response validation against expected results
    - JSON Schema validation support
    - Custom validation rules
+   - `ScriptExecutorService` - executes JavaScript and Python validation scripts
+   - Supports both inline validation and script-based validation
 
 6. **mock/** - Mock API endpoints for testing
 
@@ -206,12 +212,26 @@ Global exception handler in `exception/GlobalExceptionHandler.java` catches doma
 
 ## Common Development Tasks
 
+### Documenting Changes
+
+**IMPORTANT**: After completing any development task, bug fix, or feature implementation, always document it briefly in `SUMMARY_OF_TASKS.MD`:
+
+```markdown
+## [Date] - Brief Title
+- What was done
+- What issue was fixed
+- Key changes made
+```
+
+This helps track project evolution and provides context for future development.
+
 ### Adding a New Module
 
 1. Create package under `ru.vtb.apitest.<module>`
 2. Follow structure: `controller/`, `service/`, `entity/`, `dto/`, `repository/`, `mapper/`
 3. Use MapStruct for DTO mapping
 4. Register controllers with `@RestController` and `@RequestMapping("/api/v1/<module>")`
+5. Document the addition in `SUMMARY_OF_TASKS.MD`
 
 ### Modifying JSONB Schema
 
@@ -227,6 +247,20 @@ To add new AI functionality:
 2. Add method in `PromptTemplateService` to load it
 3. Add service method in `AiGeneratorService` using `chatGptService.sendRequest()`
 4. Parse response with `chatGptService.parseJsonResponse()`
+
+AI Service includes retry logic with configurable parameters:
+- `chatgpt.retry.max-attempts` - max retry attempts (default: 3)
+- `chatgpt.retry.delay-ms` - delay between retries (default: 1000ms)
+- `chatgpt.parse.max-full-retries` - max full retries for JSON parsing (default: 2)
+- `chatgpt.parse.max-fix-attempts` - max attempts to fix malformed JSON (default: 1)
+
+### Adding Validation Scripts
+
+The validator module supports JavaScript and Python scripts:
+1. Scripts receive `response`, `statusCode`, and `context` variables
+2. JavaScript executes via Java's ScriptEngine (Nashorn/GraalVM)
+3. Python executes via subprocess with JSON I/O
+4. Scripts must return `{isValid: boolean, errors: string[]}`
 
 ## Configuration Notes
 
@@ -282,6 +316,7 @@ Frontend connects to `/ws` endpoint and subscribes to `/topic/run/{runId}` for r
 
 ## Related Documentation
 
+- **JSONB Migration**: `JSONB_MIGRATION.md` - Details on Hibernate 6 migration from hypersistence-utils
 - **Full Stack Setup**: `../FULL_STACK_SETUP.md` - Complete deployment guide
 - **Quick Start**: `../QUICKSTART.md` - 5-minute startup guide
 - **Frontend CLAUDE.md**: `../front/CLAUDE.md` - Frontend architecture details

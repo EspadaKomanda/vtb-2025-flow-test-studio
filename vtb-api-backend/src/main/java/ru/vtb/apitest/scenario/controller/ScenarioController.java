@@ -4,12 +4,14 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import ru.vtb.apitest.scenario.dto.ScenarioCreateDto;
 import ru.vtb.apitest.scenario.dto.ScenarioDto;
+import ru.vtb.apitest.scenario.service.BpmnImportService;
 import ru.vtb.apitest.scenario.service.ScenarioService;
 
 import java.util.List;
@@ -20,9 +22,11 @@ import java.util.UUID;
 @RequestMapping("/api/v1/scenarios")
 @RequiredArgsConstructor
 @Tag(name = "Scenarios", description = "API для управления сценариями тестирования")
+@Slf4j
 public class ScenarioController {
 
     private final ScenarioService scenarioService;
+    private final BpmnImportService bpmnImportService;
 
     @GetMapping
     @Operation(summary = "Получить все сценарии (с фильтром по project_id)")
@@ -120,6 +124,38 @@ public class ScenarioController {
                 "success", true,
                 "data", imported,
                 "message", "Сценарий импортирован"
+        ));
+    }
+
+    @PostMapping("/import-bpmn")
+    @Operation(
+        summary = "Импорт сценария(ев) из BPMN 2.0 диаграммы",
+        description = "Импортирует BPMN диаграмму и создает один или несколько сценариев. " +
+                      "При наличии ветвлений (Gateway) создается несколько сценариев - по одному на каждую ветку. " +
+                      "Поддерживаются: Service Task (Request блоки), Script Task (Validator блоки), Gateways (ветвления)."
+    )
+    public ResponseEntity<Map<String, Object>> importBpmnScenario(
+            @RequestBody String bpmnXml,
+            @RequestParam UUID projectId) {
+        log.info("BPMN import request received for project: {}", projectId);
+        log.info("BPMN XML length: {} characters", bpmnXml != null ? bpmnXml.length() : 0);
+
+        if (bpmnXml != null && bpmnXml.length() > 0) {
+            log.info("First 200 chars: {}", bpmnXml.substring(0, Math.min(200, bpmnXml.length())));
+            log.info("First char code: {}", (int) bpmnXml.charAt(0));
+        }
+
+        List<ScenarioDto> imported = bpmnImportService.importBpmn(bpmnXml, projectId);
+
+        String message = imported.size() == 1
+            ? "Сценарий импортирован из BPMN"
+            : "Импортировано " + imported.size() + " сценариев из BPMN (с ветвлениями)";
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "success", true,
+                "data", imported,
+                "count", imported.size(),
+                "message", message
         ));
     }
 }

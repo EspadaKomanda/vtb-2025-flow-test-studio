@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                  xmlns:vtb="http://vtb.ru/bpmn/extensions"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  id="Definitions_UserRegistration"
+                  targetNamespace="http://bpmn.io/schema/bpmn">
+
+  <bpmn:process id="UserRegistrationProcess" name="Тест регистрации пользователей" isExecutable="true">
+
+    <!-- Start Event -->
+    <bpmn:startEvent id="StartEvent_1" name="Start">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="Task_CheckExisting"/>
+
+    <!-- Шаг 1: Проверка существующих пользователей -->
+    <bpmn:serviceTask id="Task_CheckExisting" name="Получить список пользователей">
+      <bpmn:extensionElements>
+        <vtb:httpMethod>GET</vtb:httpMethod>
+        <vtb:url>https://jsonplaceholder.typicode.com/users</vtb:url>
+        <vtb:headers>
+          <vtb:header key="Accept" value="application/json"/>
+        </vtb:headers>
+        <vtb:expectedResponse><![CDATA[
+          {
+            "status": 200
+          }
+        ]]></vtb:expectedResponse>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+      <bpmn:outgoing>Flow_2</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:sequenceFlow id="Flow_2" sourceRef="Task_CheckExisting" targetRef="Task_ValidateList"/>
+
+    <!-- Шаг 2: Валидация списка пользователей -->
+    <bpmn:scriptTask id="Task_ValidateList" name="Проверить формат списка">
+      <bpmn:extensionElements>
+        <vtb:script><![CDATA[
+          // Проверяем, что получили массив пользователей
+          if (!response.data || !Array.isArray(response.data)) {
+            return {
+              isValid: false,
+              errors: ["Response должен содержать массив пользователей"]
+            };
+          }
+
+          if (response.data.length === 0) {
+            return {
+              isValid: false,
+              errors: ["Список пользователей пуст"]
+            };
+          }
+
+          // Проверяем структуру первого пользователя
+          const firstUser = response.data[0];
+          const requiredFields = ['id', 'name', 'email'];
+          const missingFields = requiredFields.filter(field => !firstUser[field]);
+
+          if (missingFields.length > 0) {
+            return {
+              isValid: false,
+              errors: [`Отсутствуют обязательные поля: ${missingFields.join(', ')}`]
+            };
+          }
+
+          return {isValid: true, errors: []};
+        ]]></vtb:script>
+        <vtb:scriptType>javascript</vtb:scriptType>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_2</bpmn:incoming>
+      <bpmn:outgoing>Flow_3</bpmn:outgoing>
+    </bpmn:scriptTask>
+
+    <bpmn:sequenceFlow id="Flow_3" sourceRef="Task_ValidateList" targetRef="Gateway_1"/>
+
+    <!-- Gateway: Ветвление на два сценария -->
+    <bpmn:exclusiveGateway id="Gateway_1" name="Выбор сценария регистрации">
+      <bpmn:incoming>Flow_3</bpmn:incoming>
+      <bpmn:outgoing>Flow_Success</bpmn:outgoing>
+      <bpmn:outgoing>Flow_Conflict</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+
+    <!-- ==================== ВЕТКА 1: Успешная регистрация ==================== -->
+
+    <bpmn:sequenceFlow id="Flow_Success" name="Успешная регистрация" sourceRef="Gateway_1" targetRef="Task_RegisterSuccess"/>
+
+    <bpmn:serviceTask id="Task_RegisterSuccess" name="Регистрация нового пользователя">
+      <bpmn:extensionElements>
+        <vtb:httpMethod>POST</vtb:httpMethod>
+        <vtb:url>https://jsonplaceholder.typicode.com/users</vtb:url>
+        <vtb:headers>
+          <vtb:header key="Content-Type" value="application/json"/>
+          <vtb:header key="Accept" value="application/json"/>
+        </vtb:headers>
+        <vtb:payload><![CDATA[
+          {
+            "name": "Иван Петров",
+            "username": "ivan.petrov",
+            "email": "ivan.petrov@example.com",
+            "phone": "+7 (999) 123-45-67",
+            "website": "ivan-petrov.dev",
+            "address": {
+              "street": "Кутузовский проспект",
+              "suite": "Кв. 123",
+              "city": "Москва",
+              "zipcode": "121000"
+            },
+            "company": {
+              "name": "ВТБ",
+              "catchPhrase": "Инновационные решения",
+              "bs": "финансовые технологии"
+            }
+          }
+        ]]></vtb:payload>
+        <vtb:expectedResponse><![CDATA[
+          {
+            "status": 201
+          }
+        ]]></vtb:expectedResponse>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Success</bpmn:incoming>
+      <bpmn:outgoing>Flow_4</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:sequenceFlow id="Flow_4" sourceRef="Task_RegisterSuccess" targetRef="Task_ValidateSuccess"/>
+
+    <bpmn:scriptTask id="Task_ValidateSuccess" name="Проверить созданного пользователя">
+      <bpmn:extensionElements>
+        <vtb:script><![CDATA[
+          // Проверяем статус код
+          if (response.status !== 201) {
+            return {
+              isValid: false,
+              errors: [`Ожидался статус 201, получен ${response.status}`]
+            };
+          }
+
+          // Проверяем наличие данных
+          if (!response.data) {
+            return {
+              isValid: false,
+              errors: ["Response не содержит данных пользователя"]
+            };
+          }
+
+          // Проверяем, что вернулся ID нового пользователя
+          if (!response.data.id) {
+            return {
+              isValid: false,
+              errors: ["Созданный пользователь не имеет ID"]
+            };
+          }
+
+          // Проверяем совпадение email
+          const expectedEmail = "ivan.petrov@example.com";
+          if (response.data.email !== expectedEmail) {
+            return {
+              isValid: false,
+              errors: [`Email не совпадает. Ожидалось: ${expectedEmail}, получено: ${response.data.email}`]
+            };
+          }
+
+          console.log(`Пользователь успешно создан с ID: ${response.data.id}`);
+          return {isValid: true, errors: []};
+        ]]></vtb:script>
+        <vtb:scriptType>javascript</vtb:scriptType>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_4</bpmn:incoming>
+      <bpmn:outgoing>Flow_5</bpmn:outgoing>
+    </bpmn:scriptTask>
+
+    <bpmn:sequenceFlow id="Flow_5" sourceRef="Task_ValidateSuccess" targetRef="Task_GetCreated"/>
+
+    <bpmn:serviceTask id="Task_GetCreated" name="Получить созданного пользователя">
+      <bpmn:extensionElements>
+        <vtb:httpMethod>GET</vtb:httpMethod>
+        <vtb:url>https://jsonplaceholder.typicode.com/users/1</vtb:url>
+        <vtb:headers>
+          <vtb:header key="Accept" value="application/json"/>
+        </vtb:headers>
+        <vtb:expectedResponse><![CDATA[
+          {
+            "status": 200
+          }
+        ]]></vtb:expectedResponse>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_5</bpmn:incoming>
+      <bpmn:outgoing>Flow_6</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:sequenceFlow id="Flow_6" sourceRef="Task_GetCreated" targetRef="End_Success"/>
+
+    <bpmn:endEvent id="End_Success" name="Успешно">
+      <bpmn:incoming>Flow_6</bpmn:incoming>
+    </bpmn:endEvent>
+
+    <!-- ==================== ВЕТКА 2: Регистрация с существующим email ==================== -->
+
+    <bpmn:sequenceFlow id="Flow_Conflict" name="Дубликат email" sourceRef="Gateway_1" targetRef="Task_RegisterConflict"/>
+
+    <bpmn:serviceTask id="Task_RegisterConflict" name="Попытка регистрации с существующим email">
+      <bpmn:extensionElements>
+        <vtb:httpMethod>POST</vtb:httpMethod>
+        <vtb:url>https://jsonplaceholder.typicode.com/users</vtb:url>
+        <vtb:headers>
+          <vtb:header key="Content-Type" value="application/json"/>
+          <vtb:header key="Accept" value="application/json"/>
+        </vtb:headers>
+        <vtb:payload><![CDATA[
+          {
+            "name": "Существующий Пользователь",
+            "username": "duplicate.user",
+            "email": "Sincere@april.biz",
+            "phone": "+7 (999) 999-99-99"
+          }
+        ]]></vtb:payload>
+        <vtb:expectedResponse><![CDATA[
+          {
+            "status": 201
+          }
+        ]]></vtb:expectedResponse>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_Conflict</bpmn:incoming>
+      <bpmn:outgoing>Flow_7</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:sequenceFlow id="Flow_7" sourceRef="Task_RegisterConflict" targetRef="Task_ValidateConflict"/>
+
+    <bpmn:scriptTask id="Task_ValidateConflict" name="Проверить обработку дубликата">
+      <bpmn:extensionElements>
+        <vtb:script><![CDATA[
+          // В реальном API ожидался бы статус 409 Conflict
+          // Но jsonplaceholder всегда возвращает 201, поэтому проверяем структуру
+
+          if (!response.data) {
+            return {
+              isValid: false,
+              errors: ["Response не содержит данных"]
+            };
+          }
+
+          // Для jsonplaceholder: проверяем, что хотя бы вернулись данные
+          if (response.status === 201 && response.data.id) {
+            console.log("Примечание: jsonplaceholder не поддерживает проверку уникальности email");
+            console.log("В реальном API должен был вернуться статус 409 Conflict");
+            return {
+              isValid: true,
+              errors: [],
+              warnings: ["API не проверяет уникальность email (ограничение тестового API)"]
+            };
+          }
+
+          // Если бы это был реальный API с проверкой:
+          if (response.status === 409) {
+            if (response.data.error && response.data.error.includes("email")) {
+              return {isValid: true, errors: []};
+            }
+            return {
+              isValid: false,
+              errors: ["Статус 409, но сообщение об ошибке не содержит 'email'"]
+            };
+          }
+
+          return {
+            isValid: false,
+            errors: [`Неожиданный статус: ${response.status}`]
+          };
+        ]]></vtb:script>
+        <vtb:scriptType>javascript</vtb:scriptType>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_7</bpmn:incoming>
+      <bpmn:outgoing>Flow_8</bpmn:outgoing>
+    </bpmn:scriptTask>
+
+    <bpmn:sequenceFlow id="Flow_8" sourceRef="Task_ValidateConflict" targetRef="Task_DeleteUser"/>
+
+    <bpmn:serviceTask id="Task_DeleteUser" name="Удалить тестового пользователя">
+      <bpmn:extensionElements>
+        <vtb:httpMethod>DELETE</vtb:httpMethod>
+        <vtb:url>https://jsonplaceholder.typicode.com/users/1</vtb:url>
+        <vtb:headers>
+          <vtb:header key="Accept" value="application/json"/>
+        </vtb:headers>
+        <vtb:expectedResponse><![CDATA[
+          {
+            "status": 200
+          }
+        ]]></vtb:expectedResponse>
+      </bpmn:extensionElements>
+      <bpmn:incoming>Flow_8</bpmn:incoming>
+      <bpmn:outgoing>Flow_9</bpmn:outgoing>
+    </bpmn:serviceTask>
+
+    <bpmn:sequenceFlow id="Flow_9" sourceRef="Task_DeleteUser" targetRef="End_Conflict"/>
+
+    <bpmn:endEvent id="End_Conflict" name="Обработан конфликт">
+      <bpmn:incoming>Flow_9</bpmn:incoming>
+    </bpmn:endEvent>
+
+  </bpmn:process>
+
+</bpmn:definitions>

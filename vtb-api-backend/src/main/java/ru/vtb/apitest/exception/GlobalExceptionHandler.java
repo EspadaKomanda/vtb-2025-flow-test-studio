@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import ru.vtb.apitest.scenario.exception.BpmnImportException;
 
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -58,6 +59,19 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of(
                 "success", false,
                 "error", ex.getStatus().name(),
+                "message", ex.getMessage(),
+                "timestamp", LocalDateTime.now()
+        ));
+    }
+
+    @ExceptionHandler(BpmnImportException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ResponseEntity<Map<String, Object>> handleBpmnImportException(
+            BpmnImportException ex, WebRequest request) {
+        log.error("BPMN import failed: {}", ex.getMessage(), ex);
+        return ResponseEntity.badRequest().body(Map.of(
+                "success", false,
+                "error", "BPMN_IMPORT_ERROR",
                 "message", ex.getMessage(),
                 "timestamp", LocalDateTime.now()
         ));
